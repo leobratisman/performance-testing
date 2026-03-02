@@ -1,0 +1,83 @@
+# -----------------------------------------------------------------------------
+# GitLab CI pipeline: запуск нагрузочных тестов Locust и публикация HTML-отчёта
+# -----------------------------------------------------------------------------
+
+stages:
+  - test
+  - deploy
+
+# -----------------------------------------------------------------------------
+# Глобальные переменные окружения
+# -----------------------------------------------------------------------------
+# ENV_FILE — используется тестовыми сервисами.
+# PYTHONPATH — включает путь к сгенерированным protobuf-файлам.
+# SCENARIO — выбранный сценарий Locust (меняется вручную в интерфейсе GitLab CI).
+variables:
+  ENV_FILE: .env.ci.local
+  PYTHONPATH: ./protos/gen
+  SCENARIO:
+    value: "./tests/perf/scenarios/grpc/gateway/new_user_get_accounts/v1.0.conf"
+    options:
+      # grpc-сценарии
+      - ./tests/perf/scenarios/grpc/gateway/existing_user_get_operations/v1.0.conf
+      - ./tests/perf/scenarios/grpc/gateway/existing_user_make_purchase_operation/v1.0.conf
+      - ./tests/perf/scenarios/grpc/gateway/new_user_get_accounts/v1.0.conf
+      - ./tests/perf/scenarios/grpc/gateway/new_user_get_documents/v1.0.conf
+      - ./tests/perf/scenarios/grpc/gateway/new_user_issue_physical_card/v1.0.conf
+      - ./tests/perf/scenarios/grpc/gateway/new_user_make_top_up_operation/v1.0.conf
+      # http-сценарии
+      - ./tests/perf/scenarios/http/gateway/existing_user_get_operations/v1.0.conf
+      - ./tests/perf/scenarios/http/gateway/existing_user_make_purchase_operation/v1.0.conf
+      - ./tests/perf/scenarios/http/gateway/new_user_get_accounts/v1.0.conf
+      - ./tests/perf/scenarios/http/gateway/new_user_get_documents/v1.0.conf
+      - ./tests/perf/scenarios/http/gateway/new_user_issue_physical_card/v1.0.conf
+      - ./tests/perf/scenarios/http/gateway/new_user_make_top_up_operation/v1.0.conf
+    description: "Locust config file"
+
+run-tests:
+  stage: test
+
+  image: ubuntu:24.04
+
+  allow_failure: true
+
+  before_script:
+    - apt-get update
+    - apt-get install -y python3.12 python3.12-venv python3-pip git
+    - python3.12 -m venv venv
+    - source venv/bin/activate
+    - pip install -r requirements.txt
+
+  script:
+    - python -m services.mock.server.http &
+    - python -m services.mock.server.grpc &
+    - python -m services.gateway.server.http &
+    - python -m services.gateway.server.grpc &
+    - sleep 3
+
+    - locust --config=$SCENARIO --html=index.html
+
+  artifacts:
+    paths:
+      - index.html
+    expire_in: 7 days
+    when: always
+
+  # Запуск джобы только при запуске через интерфейс “Run Pipeline (Web)”.
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+
+pages:
+  stage: deploy
+  script:
+    - mkdir -p public
+    - cp index.html public/
+
+  artifacts:
+    paths:
+      - public
+
+  needs: [ "run-tests" ]
+
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
